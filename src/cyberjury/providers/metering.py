@@ -84,11 +84,22 @@ class UsageMeter:
 
     calls: list[dict[str, object]] = field(default_factory=list)
     _lock: Lock = field(default_factory=Lock, repr=False)
+    _unit_calls: dict[str, list[int]] = field(default_factory=dict, repr=False)
 
-    def call_snapshot(self) -> list[dict[str, object]]:
-        """Return per-request records in completion order."""
+    def call_snapshot(self, start: int = 0) -> list[dict[str, object]]:
+        """Return per-request records in completion order, from the given record index on."""
         with self._lock:
-            return [dict(record) for record in self.calls]
+            return [dict(record) for record in self.calls[start:]]
+
+    def call_count(self) -> int:
+        """Return how many calls the meter has recorded."""
+        with self._lock:
+            return len(self.calls)
+
+    def unit_call_snapshot(self, unit_id: str) -> list[dict[str, object]]:
+        """Return the records of one review or link item's calls in completion order."""
+        with self._lock:
+            return [dict(self.calls[index]) for index in self._unit_calls.get(unit_id, ())]
 
     def document(self) -> dict[str, object]:
         """Return the hashed model-calls artifact of every recorded call and the usage totals derived from them."""
@@ -102,6 +113,7 @@ class UsageMeter:
         with self._lock:
             index = len(self.calls)
             self.calls.append(record)
+            self._unit_calls.setdefault(str(record.get("unit_id", "")), []).append(index)
 
         def update(failure_reason: str) -> None:
             with self._lock:

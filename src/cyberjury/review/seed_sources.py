@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -83,7 +83,7 @@ class _SourceTexts:
 @dataclass(frozen=True, kw_only=True)
 class _CallListing:
     sources: _SourceTexts
-    calls_by_definition: Mapping[str, list[str]]
+    relationships: RelationshipEvidenceBundle
 
     def caller_line(self, caller: DefinitionEvidence) -> str:
         return f"- caller {one_line_source(caller.source.path)}: {_inline_code(caller.signature or caller.name)}"
@@ -99,7 +99,7 @@ class _CallListing:
             f"{one_line_source(callee.source.path)}:{one_line_source(callee.name)} lines "
             f"{callee_start}-{callee_end}, {receipt}"
         )
-        calls = tuple(dict.fromkeys(self.calls_by_definition.get(callee.id, ())))
+        calls = tuple(dict.fromkeys(map(_call_spelling, self.relationships.callsites_by_caller.get(callee.id, ()))))
         callee_calls = calls[: _EXECUTION.max_callee_calls_listed]
         if callee_calls:
             text += f", candidate callee calls: {', '.join(_inline_code(call) for call in callee_calls)}"
@@ -120,15 +120,10 @@ class _CallListing:
         return lines
 
 
-def _calls_by_definition(relationships: RelationshipEvidenceBundle) -> dict[str, list[str]]:
-    calls: dict[str, list[str]] = {}
-    for callsite in relationships.callsites:
-        spelling = callsite.callee_spelling
-        receiver = callsite.receiver_expression
-        if receiver and not spelling.startswith(f"{receiver}."):
-            spelling = f"{receiver}.{spelling}"
-        calls.setdefault(callsite.caller_definition_id, []).append(spelling)
-    return calls
+def _call_spelling(callsite: CallsiteEvidence) -> str:
+    spelling = callsite.callee_spelling
+    receiver = callsite.receiver_expression
+    return f"{receiver}.{spelling}" if receiver and not spelling.startswith(f"{receiver}.") else spelling
 
 
 def _single_candidate_calls(
@@ -136,13 +131,15 @@ def _single_candidate_calls(
     seed_ids: set[str],
     callsite_ids: frozenset[str] | None,
 ) -> list[_Call]:
-    definitions = {definition.id: definition for definition in relationships.definitions}
+    definitions = relationships.definitions_by_id
+    seed_callsites = (
+        callsite for seed_id in seed_ids for callsite in relationships.callsites_by_caller.get(seed_id, ())
+    )
     calls: list[_Call] = []
-    for callsite in sorted(relationships.callsites, key=lambda item: (item.source.path, item.source.start, item.id)):
+    for callsite in sorted(seed_callsites, key=lambda item: (item.source.path, item.source.start, item.id)):
         candidates = relationships.call_candidates[callsite.id]
         if (
-            callsite.caller_definition_id not in seed_ids
-            or (callsite_ids is not None and callsite.id not in callsite_ids)
+            (callsite_ids is not None and callsite.id not in callsite_ids)
             or callsite.receiver_expression
             or len(candidates) != 1
         ):
@@ -238,7 +235,7 @@ def candidate_call_context(
     calls = _single_candidate_calls(relationships, seed_ids, callsite_ids)
     if not calls:
         return CandidateCallContext()
-    listing = _CallListing(sources=_SourceTexts(root), calls_by_definition=_calls_by_definition(relationships))
+    listing = _CallListing(sources=_SourceTexts(root), relationships=relationships)
     included, omitted, listed_chars = _budgeted_calls(listing, calls, max_chars)
     callee_sources, source_omitted = _callee_sources(listing.sources, included, seed_ids, max_chars - listed_chars)
     delivered, published, receipts = _deliver_or_publish(

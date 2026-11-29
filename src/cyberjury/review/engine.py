@@ -14,7 +14,6 @@ from cyberjury.providers.metering import model_call_scope
 from cyberjury.review.context import (
     GroundingContext,
     GroundingCoverage,
-    SourceEvidence,
 )
 from cyberjury.review.failures import ReviewUnitFailure, exception_reason
 from cyberjury.review.finding import Finding
@@ -45,7 +44,6 @@ class ReviewCycle:
     incomplete: list[Finding] = field(default_factory=list)
     failure_reason: str = ""
     grounding: GroundingCoverage = field(default_factory=GroundingCoverage)
-    source_evidence: tuple[SourceEvidence, ...] = ()
 
     @property
     def clean(self) -> bool:

@@ -124,14 +124,13 @@ class Recorder:
 
     def unit_usage(self, unit_id: str) -> dict[str, int]:
         """Return the model usage metrics of the calls made for one review or link item."""
-        calls = self.meter.call_snapshot()
-        return usage_metrics([call for call in calls if call.get("unit_id") == unit_id])
+        return usage_metrics(self.meter.unit_call_snapshot(unit_id))
 
     @contextmanager
     def stage(self, name: str, *, usage: bool = False) -> Iterator[Measure]:
         """Time one stage, add its model usage when it calls models, and record how it ended."""
         started_at, started = utc_timestamp(), time.monotonic()
-        calls_before = len(self.meter.call_snapshot())
+        calls_before = self.meter.call_count()
         reported = started
 
         def progress(finished: int, items: int) -> None:
@@ -152,7 +151,7 @@ class Recorder:
         measure = Measure(_bind=lambda value: self._bind_value(name, value), _progress=progress)
 
         def finish(status: str, error: RecordError | None) -> None:
-            calls = self.meter.call_snapshot()[calls_before:]
+            calls = self.meter.call_snapshot(calls_before)
             record = Record(
                 id=name,
                 status=status,

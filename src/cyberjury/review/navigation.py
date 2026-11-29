@@ -24,7 +24,6 @@ from cyberjury.review.definitions import definitions_by_name
 from cyberjury.review.paths import normalized_location_path
 from cyberjury.review.prompts import MAX_PREVIEW_CHARS, fenced_source, inline_source, one_line_source
 from cyberjury.review.relationships import (
-    AnalysisObservation,
     CallsiteEvidence,
     DefinitionEvidence,
     RelationshipEvidenceBundle,
@@ -130,6 +129,7 @@ class SourceNavigator:
     relationship_evidence: RelationshipEvidenceBundle = field(default_factory=RelationshipEvidenceBundle)
     documentation_files: frozenset[str] = frozenset()
     dependency_files: frozenset[str] = frozenset()
+    _sources: dict[str, str] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     @classmethod
     def from_facts(
@@ -168,6 +168,13 @@ class SourceNavigator:
         """Create an isolated target catalog for one model judgment."""
         return SourceNavigationSession(self)
 
+    def source(self, file: str) -> str:
+        """Return the text of one source file under the root, read once and shared by every session."""
+        text = self._sources.get(file)
+        if text is None:
+            text = self._sources.setdefault(file, (self.root / file).read_text(encoding="utf-8"))
+        return text
+
 
 class SourceNavigationSession:
     """One judgment's query execution, retaining only the targets that judgment discovered."""
@@ -177,16 +184,11 @@ class SourceNavigationSession:
         self._navigator = navigator
         self._targets: dict[str, SourceTarget] = {}
         self._targets_by_identity: dict[str, SourceTarget] = {}
-        self._sources: dict[str, str] = {}
-        self._relationship_definitions = {
-            definition.id: definition for definition in navigator.relationship_evidence.definitions
-        }
-        self._callsites = {callsite.id: callsite for callsite in navigator.relationship_evidence.callsites}
+        self._relationship_definitions = navigator.relationship_evidence.definitions_by_id
+        self._callsites = navigator.relationship_evidence.callsites
         self._call_candidates = navigator.relationship_evidence.call_candidates
         self._structural_relationships = navigator.relationship_evidence.structural_relationships
-        self._observations_by_callsite = self._group_callsite_observations(
-            navigator.relationship_evidence.observations, self._callsites.keys()
-        )
+        self._observations_by_callsite = navigator.relationship_evidence.observations_by_subject
         self._discovered_definition_ids: set[str] = set()
         self._executed_query_keys: set[str] = set()
         self._delivered: dict[str, tuple[str, int, int] | None] = {}
@@ -201,7 +203,7 @@ class SourceNavigationSession:
     def _delivered_as(self, target: SourceTarget) -> str | None:
         if target.id in self._delivered:
             return target.id
-        source = self._source(target.file)
+        source = self._navigator.source(target.file)
         first, last = line_span(source, target.start, target.end)
         file = normalized_location_path(target.file)
         for item_id, span in self._delivered.items():
@@ -212,10 +214,10 @@ class SourceNavigationSession:
     def source_operation_id(self, file: str, line: int) -> str:
         """Map one source line to one unambiguous outer callsite identity."""
         normalized = normalized_location_path(file)
-        callsites = tuple(callsite for callsite in self._callsites.values() if callsite.source.path == normalized)
+        callsites = tuple(callsite for callsite in self._callsites if callsite.source.path == normalized)
         if not callsites:
             return ""
-        source = self._source(normalized)
+        source = self._navigator.source(normalized)
         line_range = _line_character_range(source, line)
         if line_range is None:
             return ""
@@ -374,7 +376,7 @@ class SourceNavigationSession:
         return held
 
     def _receipt(self, target: SourceTarget) -> SourceEvidence:
-        text, span = numbered_source_range(target.file, self._source(target.file), target.start, target.end)
+        text, span = numbered_source_range(target.file, self._navigator.source(target.file), target.start, target.end)
         return SourceEvidence(id=target.id, identity=target.identity, text=text, source_span=span)
 
     def read(self, requested: Iterable[str], *, target_chars: int) -> SourceNavigationResult:
@@ -455,7 +457,7 @@ class SourceNavigationSession:
             if relationship.kind not in {"import", "namespace"}:
                 continue
             reference = relationship.source
-            source = self._source(reference.path)
+            source = self._navigator.source(reference.path)
             text = " ".join(source[reference.start : reference.end].split())
             if not identifier.search(text):
                 continue
@@ -502,7 +504,7 @@ class SourceNavigationSession:
         wanted = (page + 1) * _EXECUTION.source_query_results_per_page + 1
         targets: list[SourceTarget] = []
         for file in self._navigator.files:
-            source = self._source(file)
+            source = self._navigator.source(file)
             if query not in source:
                 continue
             lines = split_lines(source, keepends=True)
@@ -536,7 +538,7 @@ class SourceNavigationSession:
 
     def _search_call_candidates(self, definition_id: str, direction: str, page: int) -> str:
         calls = []
-        for callsite in self._callsites.values():
+        for callsite in self._callsites:
             candidate_ids = self._call_candidates[callsite.id]
             if (direction in {"callees", "both"} and callsite.caller_definition_id == definition_id) or (
                 direction in {"callers", "both"} and definition_id in candidate_ids
@@ -634,7 +636,7 @@ class SourceNavigationSession:
 
     def _definition_targets(self, definition: DefinitionEvidence) -> tuple[SourceTarget, ...]:
         file, start, end = definition.source.path, definition.source.start, definition.source.end
-        source = self._source(file)
+        source = self._navigator.source(file)
         preview = next(
             (line.strip() for line in split_lines(source[start:end]) if line.strip()),
             "",
@@ -669,7 +671,7 @@ class SourceNavigationSession:
         name: str,
         definition_id: str = "",
     ) -> SourceTarget:
-        selected = self._source(reference.path)[reference.start : reference.end]
+        selected = self._navigator.source(reference.path)[reference.start : reference.end]
         preview = next((line.strip() for line in split_lines(selected) if line.strip()), "")
         return self._register_target(
             SourceTarget.create(
@@ -682,19 +684,6 @@ class SourceNavigationSession:
                 source_kind=self._source_kind(reference.path),
             )
         )
-
-    @staticmethod
-    def _group_callsite_observations(
-        observations: tuple[AnalysisObservation, ...],
-        callsite_ids: Iterable[str],
-    ) -> dict[str, tuple[AnalysisObservation, ...]]:
-        callsites = set(callsite_ids)
-        grouped: dict[str, list[AnalysisObservation]] = {}
-        for observation in observations:
-            for subject in observation.subject_ids:
-                if subject in callsites:
-                    grouped.setdefault(subject, []).append(observation)
-        return {key: tuple(values) for key, values in grouped.items()}
 
     def _register_target(self, target: SourceTarget) -> SourceTarget:
         existing = self._targets_by_identity.get(target.identity)
@@ -710,11 +699,6 @@ class SourceNavigationSession:
         if file in self._navigator.dependency_files:
             return "dependency"
         return "production"
-
-    def _source(self, file: str) -> str:
-        if file not in self._sources:
-            self._sources[file] = (self._navigator.root / file).read_text(encoding="utf-8")
-        return self._sources[file]
 
 
 def navigation_instructions() -> str:

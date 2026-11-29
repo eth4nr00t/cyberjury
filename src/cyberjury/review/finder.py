@@ -163,17 +163,17 @@ class UnitFinder[U: ReviewUnit]:
             raise
         except Exception as exc:
             judgment = EvidenceJudgment(findings=[], failure_reason=exception_reason(exc))
+        evidence = tuple(dict.fromkeys((*grounding.source_evidence, *judgment.source_evidence)))
         cycle = self._validate_locations(
             unit,
             grounding,
+            evidence,
             ReviewCycle(
                 findings=judgment.findings,
                 failure_reason=judgment.failure_reason,
                 grounding=judgment.grounding,
-                source_evidence=judgment.source_evidence,
             ),
         )
-        evidence = _unit_evidence(grounding, cycle)
         return replace(
             cycle,
             findings=[
@@ -217,8 +217,9 @@ class UnitFinder[U: ReviewUnit]:
             navigation=navigation,
         )
 
-    def _validate_locations(self, unit: U, grounding: GroundingContext, cycle: ReviewCycle) -> ReviewCycle:
-        evidence = _unit_evidence(grounding, cycle)
+    def _validate_locations(
+        self, unit: U, grounding: GroundingContext, evidence: tuple[SourceEvidence, ...], cycle: ReviewCycle
+    ) -> ReviewCycle:
         located = [
             (finding, self._target.locate(unit, finding, evidence, grounding.source_spans))
             for finding in cycle.findings
@@ -232,7 +233,3 @@ class UnitFinder[U: ReviewUnit]:
             incomplete=[*cycle.incomplete, *(original for original, placed in located if placed is None)],
             failure_reason=". ".join(part for part in (cycle.failure_reason, self._target.location_failure) if part),
         )
-
-
-def _unit_evidence(grounding: GroundingContext, cycle: ReviewCycle) -> tuple[SourceEvidence, ...]:
-    return tuple(dict.fromkeys((*grounding.source_evidence, *cycle.source_evidence)))

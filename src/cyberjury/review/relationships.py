@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import Literal
 
 from cyberjury.canonical import text_sha256
@@ -266,6 +267,21 @@ class RelationshipEvidenceBundle:
         """Derive each callsite's candidate callee definitions from the definitions sharing its callee name."""
         object.__setattr__(self, "call_candidates", _call_candidates(self.definitions, self.callsites))
 
+    @cached_property
+    def definitions_by_id(self) -> Mapping[str, DefinitionEvidence]:
+        """Return each definition by its id, built once and shared by every unit and session."""
+        return {definition.id: definition for definition in self.definitions}
+
+    @cached_property
+    def callsites_by_caller(self) -> Mapping[str, tuple[CallsiteEvidence, ...]]:
+        """Return the callsites inside each caller definition in evidence order, built once and shared."""
+        return _grouped((callsite.caller_definition_id, callsite) for callsite in self.callsites)
+
+    @cached_property
+    def observations_by_subject(self) -> Mapping[str, tuple[AnalysisObservation, ...]]:
+        """Return the observations about each subject id in evidence order, built once and shared."""
+        return _grouped((subject, item) for item in self.observations for subject in item.subject_ids)
+
     def canonical(self) -> RelationshipEvidenceBundle:
         """Return the same evidence in the stable record order of its receipt."""
         return RelationshipEvidenceBundle(
@@ -301,6 +317,13 @@ class RelationshipEvidenceBundle:
             "observations": [observation.to_dict() for observation in canonical.observations],
             "structural_relationships": [relationship.to_dict() for relationship in canonical.structural_relationships],
         }
+
+
+def _grouped[T](pairs: Iterable[tuple[str, T]]) -> dict[str, tuple[T, ...]]:
+    groups: dict[str, list[T]] = {}
+    for key, value in pairs:
+        groups.setdefault(key, []).append(value)
+    return {key: tuple(values) for key, values in groups.items()}
 
 
 def _call_candidates(
