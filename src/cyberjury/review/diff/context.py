@@ -28,7 +28,12 @@ from cyberjury.review.paths import read_repository_source
 from cyberjury.review.prepare import SharedGrounding
 from cyberjury.review.prompts import one_line_source
 from cyberjury.review.relationships import RelationshipEvidenceBundle
-from cyberjury.review.seed_sources import CandidateCallContext, candidate_call_context, definition_evidence
+from cyberjury.review.seed_sources import (
+    CandidateCallContext,
+    SourceReader,
+    candidate_call_context,
+    definition_evidence,
+)
 from cyberjury.review.settings import DEFAULT_REVIEW_SETTINGS
 
 _SETTINGS = DEFAULT_REVIEW_SETTINGS.diff
@@ -43,14 +48,14 @@ def ground_diff_unit(unit: DiffUnit, shared: SharedGrounding) -> GroundingContex
     paths = unit.paths
     seed = diff_seed(diff)
     ranges = changed_line_ranges(diff)
-    evidence = definition_evidence(root, definition_plan)
+    evidence = definition_evidence(shared.source, definition_plan)
     candidate = (
         candidate_call_context(
-            root,
+            shared.source,
             definition_plan,
             relationships,
             max_chars=_SETTINGS.target_repository_context_chars_per_unit,
-            callsite_ids=_callsite_ids_in_ranges(root, relationships, ranges),
+            callsite_ids=_callsite_ids_in_ranges(shared.source, relationships, ranges),
             catalog=evidence,
             deliver_chars=_EXECUTION.max_initial_candidate_source_chars,
         )
@@ -187,21 +192,16 @@ def _fitting_window(
 
 
 def _callsite_ids_in_ranges(
-    root: Path,
+    read: SourceReader,
     relationships: RelationshipEvidenceBundle,
     ranges: ChangedLineRanges,
 ) -> frozenset[str]:
-    sources: dict[str, str] = {}
     selected = set()
     for callsite in relationships.callsites:
         file_ranges = ranges.get(callsite.source.path, ())
         if not file_ranges:
             continue
-        source = sources.get(callsite.source.path)
-        if source is None:
-            source = read_repository_source(root, callsite.source.path, label="diff grounding") or ""
-            sources[callsite.source.path] = source
-        start_line, end_line = line_span(source, callsite.source.start, callsite.source.end)
+        start_line, end_line = line_span(read(callsite.source.path), callsite.source.start, callsite.source.end)
         if any(start_line <= end and start <= end_line for start, end in file_ranges):
             selected.add(callsite.id)
     return frozenset(selected)

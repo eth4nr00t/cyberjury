@@ -41,7 +41,7 @@ def ground_repository_unit(unit: RepositoryUnit, shared: SharedGrounding) -> Gro
     context = gather_context(unit)
     source_files = tuple(dict.fromkeys((*context.files, *definition_plan_source_files(unit.definition_plan))))
     candidate = candidate_call_context(
-        unit.root,
+        shared.source,
         unit.definition_plan,
         shared.facts.relationships,
         max_chars=_SETTINGS.max_relationship_chars_per_unit,

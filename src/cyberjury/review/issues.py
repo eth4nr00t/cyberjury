@@ -113,14 +113,24 @@ def _traces_same_source(first: Finding, second: Finding) -> bool:
 def link_candidates(findings: Sequence[Finding]) -> tuple[tuple[Finding, Finding], ...]:
     """Select one candidate pair per pair of deterministic groups whose findings trace the same source."""
     ordered = sorted(findings, key=lambda finding: finding.candidate_id)
+    by_file: dict[str, list[int]] = {}
+    for index, finding in enumerate(ordered):
+        by_file.setdefault(finding.file, []).append(index)
+    candidates = {
+        (min(index, other), max(index, other))
+        for index, finding in enumerate(ordered)
+        for file in {source.span.file for source in finding.cited_sources}
+        for other in by_file.get(file, ())
+        if other != index
+    }
     pairs: dict[tuple[tuple[str, int, str], ...], tuple[Finding, Finding]] = {}
-    for index, first in enumerate(ordered):
-        for second in ordered[index + 1 :]:
-            groups = tuple(sorted((_group_key(first), _group_key(second))))
-            if groups[0] == groups[1] or groups in pairs:
-                continue
-            if _traces_same_source(first, second):
-                pairs[groups] = (first, second)
+    for index, other in sorted(candidates):
+        first, second = ordered[index], ordered[other]
+        groups = tuple(sorted((_group_key(first), _group_key(second))))
+        if groups[0] == groups[1] or groups in pairs:
+            continue
+        if _traces_same_source(first, second):
+            pairs[groups] = (first, second)
     return tuple(pairs.values())
 
 

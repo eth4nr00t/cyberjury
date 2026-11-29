@@ -36,6 +36,10 @@ class SharedGrounding:
         """Return the private source root every unit reads."""
         return self.snapshot.root
 
+    def source(self, file: str) -> str:
+        """Return one source file under the root, through the navigator's shared cache when there is one."""
+        return self.navigator.source(file) if self.navigator is not None else (self.root / file).read_text("utf-8")
+
 
 @dataclass(frozen=True, kw_only=True)
 class ReviewPlan[U: ReviewUnit]:

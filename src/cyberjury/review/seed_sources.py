@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from pathlib import Path
 
 from cyberjury.numbering import line_span, split_lines
 from cyberjury.review.context import (
@@ -63,15 +62,18 @@ _RECEIPT_PLACEHOLDER = _catalog_receipt(source_id(""))
 type _Call = tuple[CallsiteEvidence, DefinitionEvidence, DefinitionEvidence]
 
 
+type SourceReader = Callable[[str], str]
+
+
 class _SourceTexts:
-    def __init__(self, root: str | Path) -> None:
-        self._base = Path(root).resolve()
+    def __init__(self, read: SourceReader) -> None:
+        self._read = read
         self._texts: dict[str, str] = {}
 
     def text(self, path: str, subject: str) -> str:
         if path not in self._texts:
             try:
-                self._texts[path] = (self._base / path).read_text(encoding="utf-8")
+                self._texts[path] = self._read(path)
             except (OSError, UnicodeDecodeError) as exc:
                 raise BackendUnavailableError(f"could not materialize {subject}: {exc}") from exc
         return self._texts[path]
@@ -219,7 +221,7 @@ def _deliver_or_publish(
 
 
 def candidate_call_context(
-    root: str | Path,
+    read: SourceReader,
     plan: DefinitionUnitPlan | None,
     relationships: RelationshipEvidenceBundle,
     *,
@@ -235,7 +237,7 @@ def candidate_call_context(
     calls = _single_candidate_calls(relationships, seed_ids, callsite_ids)
     if not calls:
         return CandidateCallContext()
-    listing = _CallListing(sources=_SourceTexts(root), relationships=relationships)
+    listing = _CallListing(sources=_SourceTexts(read), relationships=relationships)
     included, omitted, listed_chars = _budgeted_calls(listing, calls, max_chars)
     callee_sources, source_omitted = _callee_sources(listing.sources, included, seed_ids, max_chars - listed_chars)
     delivered, published, receipts = _deliver_or_publish(
@@ -261,9 +263,9 @@ def _inline_code(source: str) -> str:
     return inline_source(" ".join(source.split()))
 
 
-def definition_evidence(root: str | Path, plan: DefinitionUnitPlan) -> tuple[EvidenceItem, ...]:
+def definition_evidence(read: SourceReader, plan: DefinitionUnitPlan) -> tuple[EvidenceItem, ...]:
     """Publish each complete seed definition as exact retrievable evidence."""
-    sources = _SourceTexts(root)
+    sources = _SourceTexts(read)
     items: list[EvidenceItem] = []
     for seed in plan.seeds:
         if seed.kind == "file":
