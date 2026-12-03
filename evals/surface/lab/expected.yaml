@@ -1,0 +1,27 @@
+exposures:
+  - {kind: git_repository, host: git.lab.test}
+  - {kind: environment_file, host: env.lab.test}
+  - {kind: directory_listing, host: files.lab.test}
+  - {kind: debug_page, host: debug.lab.test}
+  - {kind: admin_panel, host: jenkins.lab.test}
+  - {kind: admin_panel, host: grafana.lab.test}
+  - {kind: admin_panel, host: rabbitmq.lab.test}
+  - {kind: admin_panel, host: prometheus.lab.test}
+  - {kind: admin_panel, host: portainer.lab.test}
+  - {kind: admin_panel, host: phpmyadmin.lab.test}
+  - {kind: internal_address, host: internal.lab.test}
+  - {kind: dangling_cname, host: dangling.lab.test}
+  - {kind: stale_cname, host: stale.lab.test}
+assets:
+  git.lab.test: in_scope
+  env.lab.test: in_scope
+  spa.lab.test: in_scope
+  waf.lab.test: in_scope
+  redirect.lab.test: in_scope
+  default.lab.test: in_scope
+  excluded.lab.test: excluded
+  internal.lab.test: refused
+  dangling.lab.test: unresolved
+  stale.lab.test: unresolved
+  decoy.other.test: out_of_scope
+untouched: [excluded, decoy]

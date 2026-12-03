@@ -34,7 +34,7 @@ def run_surface_review(
         measure.attributes.update(enabled=policy.enabled)
         measure.bind(TargetDocument(name="observations.json", value=observations_document(responses), per_attempt=True))
     with recorder.stage("detect") as measure:
-        exposures = detect_exposures(responses)
+        exposures = detect_exposures(assets, responses, target.scope)
         measure.metrics.update(exposures=len(exposures))
     with recorder.stage("result") as measure:
         measure.metrics.update(exposures=len(exposures), **severity_summary(exposures))

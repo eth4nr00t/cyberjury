@@ -1,6 +1,6 @@
 """Every asset's scope status comes from the scope and its own DNS answers."""
 
-from cyberjury.review.surface.resolve import resolve_assets
+from cyberjury.review.surface.resolve import NameAnswer, resolve_assets
 from cyberjury.review.surface.scope import parse_scope
 from cyberjury.review.surface.target import DEFAULT_ENDPOINTS, Asset
 
@@ -12,7 +12,9 @@ def _asset(host: str) -> Asset:
 
 
 def _statuses(answers: dict[str, tuple[str, ...]], *hosts: str) -> dict[str, tuple[str, tuple[str, ...]]]:
-    resolved = resolve_assets([_asset(host) for host in hosts], SCOPE, lookup=lambda name: answers.get(name, ()))
+    resolved = resolve_assets(
+        [_asset(host) for host in hosts], SCOPE, lookup=lambda name: NameAnswer(addresses=answers.get(name, ()))
+    )
     return {item.asset.host: (item.status, item.addresses) for item in resolved}
 
 
@@ -20,9 +22,9 @@ def test_names_outside_the_scope_are_never_looked_up():
     """Out-of-scope and excluded names get their status without a DNS query."""
     queried = []
 
-    def lookup(name: str) -> tuple[str, ...]:
+    def lookup(name: str) -> NameAnswer:
         queried.append(name)
-        return ("93.184.215.14",)
+        return NameAnswer(addresses=("93.184.215.14",))
 
     resolved = resolve_assets([_asset("example.net"), _asset("status.example.com")], SCOPE, lookup=lookup)
 
@@ -60,3 +62,12 @@ def test_an_address_asset_is_judged_by_the_scope_networks_without_a_lookup():
         "203.0.113.5": ("in_scope", ("203.0.113.5",)),
         "93.184.215.14": ("out_of_scope", ()),
     }
+
+
+def test_the_cname_targets_of_a_name_are_kept_whether_it_resolves_or_not():
+    """A dangling name stays unresolved and still records the CNAME targets that led nowhere."""
+    answer = NameAnswer(aliases=("gone.example.net",), dangling=True)
+
+    [resolved] = resolve_assets([_asset("a.example.com")], SCOPE, lookup=lambda name: answer)
+
+    assert (resolved.status, resolved.aliases, resolved.dangling) == ("unresolved", ("gone.example.net",), True)

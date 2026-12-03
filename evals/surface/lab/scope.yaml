@@ -1,0 +1,5 @@
+roots: [lab.test]
+cidrs: [172.30.99.0/24]
+exclude: [excluded.lab.test]
+resolvers: [172.30.99.53]
+probe: {enabled: true, rate_per_host: 20, max_concurrency: 8, user_agent: cyberjury-surface-lab}

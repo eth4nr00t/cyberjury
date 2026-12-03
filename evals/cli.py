@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from evals.benchmarks.validate import validate_benchmark
 from evals.diff import case_state_dir, run
 from evals.packets import build_packets, write_ledgers
 from evals.report import failures, format_summary, summarize, write_json
+from evals.surface.bench import LAB_DIR, format_score, load_expectation, run_lab
 
 _EPILOG = "Run from the repository root after `pip install -e '.[dev]'`."
 
@@ -122,6 +124,18 @@ def _cmd_report(args) -> int:
     if args.json:
         write_json(args.json, summary, fails)
     return 1 if fails else 0
+
+
+def _cmd_surface(args) -> int:
+    state_dir = Path(args.state_dir).expanduser().resolve()
+    if state_dir.exists():
+        raise ValueError(f"surface state directory already exists: {state_dir}")
+    result = run_lab(state_dir, keep=args.keep, progress=_progress)
+    print(f"=== surface lab: {state_dir} ===")
+    print(format_score(result, len(load_expectation(LAB_DIR / "expected.yaml").exposures)))
+    if args.json:
+        Path(args.json).write_text(json.dumps(result.to_dict(), indent=2) + "\n", encoding="utf-8")
+    return 1 if result.violations else 0
 
 
 def _cmd_list(args) -> int:
@@ -248,6 +262,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     _add_benchmark(report_parser)
     report_parser.set_defaults(func=_cmd_report)
+
+    surface_parser = _command(sub, "surface", "review the Docker surface lab and score it against its known exposures")
+    surface_parser.add_argument(
+        "--state-dir", metavar="DIR", required=True, help="new review state directory for the lab review"
+    )
+    surface_parser.add_argument("--keep", action="store_true", help="leave the lab running after the review")
+    surface_parser.add_argument(
+        "--json", metavar="FILE", default=None, help="file to write the score to as JSON, default no file"
+    )
+    surface_parser.set_defaults(func=_cmd_surface)
 
     list_parser = _command(sub, "list", "list benchmark cases")
     _add_benchmark(list_parser)

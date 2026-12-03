@@ -9,7 +9,10 @@ import struct
 import time
 from collections.abc import Callable, Sequence
 
+from cyberjury.review.surface.resolve import NameAnswer
+
 type Resolver = tuple[str, int]
+type Record = tuple[str, int, str]
 
 QUERY_TIMEOUT_SECONDS = 3.0
 _A, _CNAME, _AAAA, _IN = 1, 5, 28, 1
@@ -28,33 +31,40 @@ class _Malformed(ValueError):
 
 def resolver_lookup(
     resolvers: Sequence[Resolver], *, timeout: float = QUERY_TIMEOUT_SECONDS
-) -> Callable[[str], tuple[str, ...]]:
+) -> Callable[[str], NameAnswer]:
     """Return a lookup that asks the resolvers in order and fails closed unless A and AAAA were both answered."""
 
-    def lookup(name: str) -> tuple[str, ...]:
+    def lookup(name: str) -> NameAnswer:
         found: list[str] = []
+        aliases: tuple[str, ...] = ()
+        dangling = False
         for record_type in (_A, _AAAA):
             answer = _ask(name, record_type, resolvers, timeout)
             if answer is None:
-                return ()
-            found.extend(answer)
-        return tuple(found)
+                return NameAnswer()
+            code, records = answer
+            chain = _chain(records, name)
+            owners = set(chain)
+            found.extend(value for owner, kind, value in records if kind == record_type and owner in owners)
+            if record_type == _A:
+                aliases, dangling = tuple(chain[1:]), code == _NXDOMAIN and len(chain) > 1
+        return NameAnswer(addresses=tuple(found), aliases=aliases, dangling=dangling)
 
     return lookup
 
 
-def _ask(name: str, record_type: int, resolvers: Sequence[Resolver], timeout: float) -> list[str] | None:
+def _ask(name: str, record_type: int, resolvers: Sequence[Resolver], timeout: float) -> tuple[int, list[Record]] | None:
     for resolver in resolvers:
         try:
-            code, addresses = _exchange(name, record_type, resolver, timeout)
+            code, records = _exchange(name, record_type, resolver, timeout)
         except (OSError, _Malformed):
             continue
         if code in {_NOERROR, _NXDOMAIN}:
-            return addresses if code == _NOERROR else []
+            return code, records
     return None
 
 
-def _exchange(name: str, record_type: int, resolver: Resolver, timeout: float) -> tuple[int, list[str]]:
+def _exchange(name: str, record_type: int, resolver: Resolver, timeout: float) -> tuple[int, list[Record]]:
     ident = secrets.randbits(16)
     query = _query(ident, name, record_type)
     family = socket.AF_INET6 if ipaddress.ip_address(resolver[0]).version == 6 else socket.AF_INET
@@ -75,7 +85,7 @@ def _exchange(name: str, record_type: int, resolver: Resolver, timeout: float) -
             break
     if flags & _TRUNCATED:
         flags, records = _parse(_tcp_exchange(query, resolver, timeout), ident, name, record_type)
-    return flags & 0x000F, _addresses(records, name, record_type)
+    return flags & 0x000F, records
 
 
 def _tcp_exchange(query: bytes, resolver: Resolver, timeout: float) -> bytes:
@@ -105,7 +115,7 @@ def _encode_name(name: str) -> bytes:
     return b"".join(bytes([len(label)]) + label.encode("ascii") for label in name.split(".")) + b"\x00"
 
 
-def _parse(message: bytes, ident: int, name: str, record_type: int) -> tuple[int, list[tuple[str, int, str]]]:
+def _parse(message: bytes, ident: int, name: str, record_type: int) -> tuple[int, list[Record]]:
     if len(message) < _HEADER.size:
         raise _Malformed("the answer is shorter than a header")
     answer_ident, flags, questions, answers, _authority, _additional = _HEADER.unpack_from(message)
@@ -162,13 +172,12 @@ def _read_name(message: bytes, offset: int) -> tuple[str, int]:
     return ".".join(labels), offset if end is None else end
 
 
-def _addresses(records: list[tuple[str, int, str]], name: str, record_type: int) -> list[str]:
-    targets = {}
+def _chain(records: list[Record], name: str) -> list[str]:
+    targets: dict[str, str] = {}
     for owner, kind, value in records:
         if kind == _CNAME:
             targets.setdefault(owner, value)
     chain = [name]
     while chain[-1] in targets and len(chain) < _MAX_CHAIN and targets[chain[-1]] not in chain:
         chain.append(targets[chain[-1]])
-    owners = set(chain)
-    return [value for owner, kind, value in records if kind == record_type and owner in owners]
+    return chain

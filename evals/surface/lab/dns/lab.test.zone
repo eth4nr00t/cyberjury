@@ -1,0 +1,22 @@
+$ORIGIN lab.test.
+@        3600 IN SOA ns.lab.test. admin.lab.test. 1 7200 3600 1209600 60
+@        3600 IN NS  ns.lab.test.
+ns          60 IN A     172.30.99.54
+git         60 IN A     172.30.99.10
+env         60 IN A     172.30.99.10
+files       60 IN A     172.30.99.10
+spa         60 IN A     172.30.99.10
+waf         60 IN A     172.30.99.10
+redirect    60 IN A     172.30.99.10
+default     60 IN A     172.30.99.10
+debug       60 IN A     172.30.99.11
+jenkins     60 IN A     172.30.99.12
+grafana     60 IN A     172.30.99.13
+rabbitmq    60 IN A     172.30.99.14
+prometheus  60 IN A     172.30.99.15
+portainer   60 IN A     172.30.99.16
+phpmyadmin  60 IN A     172.30.99.17
+excluded    60 IN A     172.30.99.98
+internal    60 IN A     10.9.9.9
+dangling    60 IN CNAME gone.other.test.
+stale       60 IN CNAME retired.other.test.

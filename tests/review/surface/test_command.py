@@ -7,6 +7,7 @@ import pytest
 
 from cyberjury.review.command import ReviewCommand, run_review_command
 from cyberjury.review.request import SurfaceInput
+from cyberjury.review.surface.resolve import NameAnswer
 from tests.review.surface.support import AAAA, A, dns_server, question, reply, serve
 
 SURFACE_STAGES = ["config", "target", "session", "resolve", "probe", "detect", "result"]
@@ -20,7 +21,7 @@ def _no_env_file(monkeypatch):
 @pytest.fixture
 def local_dns(monkeypatch):
     """Resolve every name to the loopback address the test server listens on."""
-    monkeypatch.setattr("cyberjury.review.surface.run.system_lookup", lambda name: ("127.0.0.1",))
+    monkeypatch.setattr("cyberjury.review.surface.run.system_lookup", lambda name: NameAnswer(addresses=("127.0.0.1",)))
 
 
 def _run(tmp_path, scope: str, *inputs: str):
@@ -140,7 +141,7 @@ def test_a_loopback_answer_outside_the_scope_networks_is_refused(tmp_path, local
 
 def test_scope_resolvers_answer_instead_of_the_system_resolver(tmp_path, monkeypatch):
     """With resolvers in the scope the review asks them, not the resolver of the machine it runs on."""
-    monkeypatch.setattr("cyberjury.review.surface.run.system_lookup", lambda name: ())
+    monkeypatch.setattr("cyberjury.review.surface.run.system_lookup", lambda name: NameAnswer())
 
     def answer(query: bytes, _transport: str) -> list[bytes]:
         name, kind = question(query)

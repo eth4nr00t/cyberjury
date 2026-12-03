@@ -54,7 +54,7 @@ class Request:
 
 @dataclass(frozen=True, kw_only=True)
 class Response:
-    """What one probe request finally received after its same-origin redirects, or why it failed."""
+    """What one probe request finally received after its same-origin redirects, or why it failed, headers lowercased."""
 
     request: Request
     status: int | None = None
@@ -79,7 +79,7 @@ class Response:
             "address": self.request.address,
             "redirects": list(self.redirects),
             "status": self.status,
-            "headers": self.headers,
+            "headers": {name: self.headers[name] for name in _KEPT_HEADERS if name in self.headers},
             "title": self.title,
             "body_bytes": len(self.body),
             "body_sha256": hashlib.sha256(self.body).hexdigest() if self.status is not None else None,
@@ -123,11 +123,10 @@ def http_fetch(request: Request, user_agent: str) -> Response:
         connection.request("GET", request.path, headers=headers)
         reply = connection.getresponse()
         body = reply.read(BODY_LIMIT)
-        kept = {key.lower(): value for key, value in reply.getheaders()}
         return Response(
             request=request,
             status=reply.status,
-            headers={name: kept[name] for name in _KEPT_HEADERS if name in kept},
+            headers={key.lower(): value for key, value in reply.getheaders()},
             body=body,
         )
     except (OSError, http.client.HTTPException, ValueError) as exc:

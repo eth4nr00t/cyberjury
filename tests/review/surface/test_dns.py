@@ -15,7 +15,7 @@ def _records(query: bytes) -> list[tuple[str, int, str]]:
 def test_addresses_are_read_along_the_cname_chain_only():
     """A and AAAA records of the CNAME target count, and an address of an unrelated owner does not."""
     with dns_server(lambda query, _transport: [reply(query, _records(query))]) as server:
-        addresses = resolver_lookup([server])("www.example.com")
+        addresses = resolver_lookup([server])("www.example.com").addresses
 
     assert addresses == ("104.18.18.86", "2606:4700::6812:1256")
 
@@ -32,7 +32,7 @@ def test_nxdomain_is_a_definitive_empty_answer():
         dns_server(lambda query, _transport: [reply(query, rcode=3)]) as first,
         dns_server(second) as backup,
     ):
-        addresses = resolver_lookup([first, backup])("missing.example.com")
+        addresses = resolver_lookup([first, backup])("missing.example.com").addresses
 
     assert addresses == ()
     assert asked == []
@@ -44,7 +44,7 @@ def test_a_failing_resolver_passes_the_question_to_the_next_one():
         dns_server(lambda query, _transport: [reply(query, rcode=2)]) as failing,
         dns_server(lambda query, _transport: [reply(query, _records(query))]) as working,
     ):
-        addresses = resolver_lookup([failing, working])("www.example.com")
+        addresses = resolver_lookup([failing, working])("www.example.com").addresses
 
     assert addresses == ("104.18.18.86", "2606:4700::6812:1256")
 
@@ -58,7 +58,7 @@ def test_a_truncated_answer_is_asked_again_over_tcp():
         return [reply(query, _records(query))]
 
     with dns_server(answer) as server:
-        addresses = resolver_lookup([server])("www.example.com")
+        addresses = resolver_lookup([server])("www.example.com").addresses
 
     assert addresses == ("104.18.18.86", "2606:4700::6812:1256")
 
@@ -71,7 +71,7 @@ def test_an_answer_with_another_transaction_id_is_ignored():
         return [forged, reply(query, _records(query))]
 
     with dns_server(answer) as server:
-        addresses = resolver_lookup([server])("www.example.com")
+        addresses = resolver_lookup([server])("www.example.com").addresses
 
     assert "10.6.6.6" not in addresses
     assert addresses == ("104.18.18.86", "2606:4700::6812:1256")
@@ -86,7 +86,7 @@ def test_a_name_pointer_loop_fails_closed():
         return [message[:start] + b"\xc0" + bytes([start]) + message[start + 2 :]]
 
     with dns_server(answer) as server:
-        assert resolver_lookup([server], timeout=0.3)("www.example.com") == ()
+        assert resolver_lookup([server], timeout=0.3)("www.example.com").addresses == ()
 
 
 def test_an_unanswered_record_type_fails_the_whole_lookup():
@@ -96,4 +96,24 @@ def test_an_unanswered_record_type_fails_the_whole_lookup():
         return [reply(query, _records(query))] if question(query)[1] == A else []
 
     with dns_server(answer) as server:
-        assert resolver_lookup([server], timeout=0.3)("www.example.com") == ()
+        assert resolver_lookup([server], timeout=0.3)("www.example.com").addresses == ()
+
+
+def test_a_cname_to_a_missing_name_is_dangling():
+    """NXDOMAIN after a CNAME means the target is gone, so the name is dangling and keeps its chain."""
+
+    def answer(query: bytes, _transport: str) -> list[bytes]:
+        return [reply(query, [(question(query)[0], CNAME, "gone.cloud.example.net")], rcode=3)]
+
+    with dns_server(answer) as server:
+        result = resolver_lookup([server])("app.example.com")
+
+    assert (result.addresses, result.aliases, result.dangling) == ((), ("gone.cloud.example.net",), True)
+
+
+def test_a_missing_name_without_a_cname_is_not_dangling():
+    """A name that itself does not exist points nowhere, so it is not dangling."""
+    with dns_server(lambda query, _transport: [reply(query, rcode=3)]) as server:
+        result = resolver_lookup([server])("missing.example.com")
+
+    assert (result.aliases, result.dangling) == ((), False)

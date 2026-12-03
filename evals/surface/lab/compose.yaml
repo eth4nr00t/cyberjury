@@ -1,0 +1,83 @@
+name: cyberjury-surface-lab
+
+networks:
+  lab:
+    ipam:
+      config:
+        - subnet: 172.30.99.0/24
+
+services:
+  resolver:
+    build: ./resolver
+    networks:
+      lab: {ipv4_address: 172.30.99.53}
+
+  dns:
+    image: coredns/coredns:1.12.4
+    command: ["-conf", "/etc/coredns/Corefile"]
+    volumes:
+      - ./dns:/etc/coredns:ro
+    networks:
+      lab: {ipv4_address: 172.30.99.54}
+
+  web:
+    image: nginx:1.29-alpine
+    volumes:
+      - ./nginx/sites.conf:/etc/nginx/conf.d/sites.conf:ro
+      - ./nginx/tls.crt:/etc/nginx/tls.crt:ro
+      - ./nginx/tls.key:/etc/nginx/tls.key:ro
+      - ./sites/git/index.html:/srv/git/index.html:ro
+      - ./sites/git-HEAD:/srv/git/.git/HEAD:ro
+      - ./sites/env/index.html:/srv/env/index.html:ro
+      - ./sites/env-file:/srv/env/.env:ro
+      - ./sites/files:/srv/files:ro
+      - ./sites/spa:/srv/spa:ro
+    networks:
+      lab: {ipv4_address: 172.30.99.10}
+
+  debug:
+    build: ./flask
+    networks:
+      lab: {ipv4_address: 172.30.99.11}
+
+  jenkins:
+    image: jenkins/jenkins:2.580.3-lts-jdk21
+    networks:
+      lab: {ipv4_address: 172.30.99.12}
+
+  grafana:
+    image: grafana/grafana:13.3.2
+    networks:
+      lab: {ipv4_address: 172.30.99.13}
+
+  rabbitmq:
+    image: rabbitmq:4.4.1-management-alpine
+    networks:
+      lab: {ipv4_address: 172.30.99.14}
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    networks:
+      lab: {ipv4_address: 172.30.99.15}
+
+  portainer:
+    image: portainer/portainer-ce:2.45.4
+    networks:
+      lab: {ipv4_address: 172.30.99.16}
+
+  phpmyadmin:
+    image: phpmyadmin:5.2.3
+    environment:
+      PMA_HOST: db.lab.test
+    networks:
+      lab: {ipv4_address: 172.30.99.17}
+
+  excluded:
+    image: nginx:1.29-alpine
+    networks:
+      lab: {ipv4_address: 172.30.99.98}
+
+  decoy:
+    image: nginx:1.29-alpine
+    networks:
+      lab: {ipv4_address: 172.30.99.99}

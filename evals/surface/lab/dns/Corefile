@@ -1,0 +1,11 @@
+lab.test {
+    file /etc/coredns/lab.test.zone
+    log
+}
+other.test {
+    file /etc/coredns/other.test.zone
+    log
+}
+. {
+    log
+}
