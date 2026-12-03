@@ -33,12 +33,16 @@ from cyberjury.review.request import (
     ProviderPlanRecord,
     ReviewAttemptRequest,
     ReviewIntent,
+    SurfaceInput,
     TargetInput,
 )
 from cyberjury.review.run import NoReviewableSourceError, run_review
 from cyberjury.review.seats import ReviewSeats, provider_seat_record, review_seats
 from cyberjury.review.session import ReviewAttempt, ReviewSession
 from cyberjury.review.settings import DEFAULT_REVIEW_SETTINGS
+from cyberjury.review.surface.run import run_surface_review
+from cyberjury.review.surface.scope import ScopeError
+from cyberjury.review.surface.target import SurfaceInputError, resolve_surface_target
 from cyberjury.review.target import (
     ResolvedTarget,
     TargetResolutionError,
@@ -62,7 +66,7 @@ from cyberjury.workspace import (
 class ReviewCommand:
     """What the operator asked one review command to do."""
 
-    target: TargetInput
+    target: TargetInput | SurfaceInput
     fresh: bool | None
     state_dir: str | None
 
@@ -82,7 +86,17 @@ class ReviewSettingError(ValueError):
 
 def classify_error(exc: BaseException) -> RecordError:
     """Classify an exception that ended a stage as an input, config, busy, or internal error."""
-    if isinstance(exc, (TargetResolutionError, GitSourceError, SourceSnapshotError, NoReviewableSourceError)):
+    if isinstance(
+        exc,
+        (
+            TargetResolutionError,
+            GitSourceError,
+            SourceSnapshotError,
+            NoReviewableSourceError,
+            ScopeError,
+            SurfaceInputError,
+        ),
+    ):
         return RecordError(code="input", message=error_message(str(exc)))
     if isinstance(exc, (PermissionError, FileExistsError, NotADirectoryError, IsADirectoryError)):
         return RecordError(code="config", message=error_message(exception_reason(exc)))
@@ -130,6 +144,9 @@ def run_review_command(command: ReviewCommand, *, stdout: TextIO, stderr: TextIO
 
 
 def _run_stages(command: ReviewCommand, state: _AttemptState, recorder: Recorder, meter: UsageMeter) -> None:
+    if isinstance(command.target, SurfaceInput):
+        _run_surface_stages(command, command.target, state, recorder)
+        return
     with contextlib.ExitStack() as stack:
         request, intent, seats, state_dir = _configure(command, recorder, meter)
         target = _resolve(intent, state_dir, recorder)
@@ -149,6 +166,23 @@ def _run_stages(command: ReviewCommand, state: _AttemptState, recorder: Recorder
             recorder=recorder,
         )
         state.source_changed = not snapshot.matches()
+
+
+def _run_surface_stages(
+    command: ReviewCommand, surface: SurfaceInput, state: _AttemptState, recorder: Recorder
+) -> None:
+    with recorder.stage("config") as measure:
+        load_env_file()
+        request = ReviewAttemptRequest(engine_version=__version__, concurrency=None, fresh=None, providers=None)
+        state_dir = _state_dir(command.state_dir)
+        measure.attributes.update(version=__version__)
+    with recorder.stage("target") as measure:
+        target = resolve_surface_target(surface)
+        measure.metrics.update(assets=len(target.assets), invalid=target.invalid)
+        measure.attributes.update(kind=surface.kind, scope=target.scope_path)
+        measure.bind(target.document())
+    _open_attempt(state_dir, ReviewIntent(target=surface), request, state, recorder)
+    run_surface_review(target, recorder=recorder)
 
 
 def _configure(
@@ -223,9 +257,9 @@ def _open_attempt(
 ) -> ReviewAttempt:
     with recorder.stage("session") as measure:
         session = (
-            ReviewSession.create(state_dir, intent)
-            if intent.target.kind == "diff"
-            else ReviewSession.select_active(state_dir, intent, reuse=request.fresh is not True)
+            ReviewSession.select_active(state_dir, intent, reuse=request.fresh is not True)
+            if intent.target.kind == "repository"
+            else ReviewSession.create(state_dir, intent)
         )
         state.attempt = session.start_attempt(request, attempt_id=state.id, started_at=state.started_at)
         measure.attributes.update(path=str(session.workspace.path))

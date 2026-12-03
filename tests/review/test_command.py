@@ -14,7 +14,7 @@ import pytest
 
 from cyberjury.envfile import load_env_file
 from cyberjury.providers.base import ProviderAccessError
-from cyberjury.record import STAGES, Record
+from cyberjury.record import Record
 from cyberjury.review.command import ReviewCommand, attempt_output, classify_error, run_review_command
 from cyberjury.review.recorder import TERMINATED
 from cyberjury.review.request import TargetInput
@@ -24,6 +24,8 @@ from cyberjury.review.target import materialize_diff_target
 from cyberjury.workspace import SessionBusyError, WorkspacePathError
 from tests.review.repository.support import EMPTY_REPLY
 from tests.support import MockProvider, git
+
+CODE_STAGES = ("config", "target", "session", "source", "facts", "plan", "grounding", "review", "link", "result")
 
 
 @pytest.fixture(autouse=True)
@@ -168,8 +170,8 @@ def test_a_review_prints_every_stage_record_file_and_then_the_attempt_record(dif
     attempt = _attempt_dir(state)
     records = _records(run.out)
     assert run.out == attempt_output(attempt)
-    assert [record["id"] for record in records] == [*STAGES, attempt.name]
-    assert [record["status"] for record in records] == ["ok"] * (len(STAGES) + 1)
+    assert [record["id"] for record in records] == [*CODE_STAGES, attempt.name]
+    assert [record["status"] for record in records] == ["ok"] * (len(CODE_STAGES) + 1)
 
 
 def test_stderr_prints_the_line_of_every_record_it_writes(diff_target, tmp_path):
@@ -636,7 +638,7 @@ def test_a_review_directory_holds_lowercase_kebab_case_files_named_after_their_s
             f"attempts/{attempt}/record.json",
             f"attempts/{attempt}/findings.json",
             f"attempts/{attempt}/model-calls.json",
-            *(f"attempts/{attempt}/stages/{stage}.json" for stage in STAGES),
+            *(f"attempts/{attempt}/stages/{stage}.json" for stage in CODE_STAGES),
         ]
     )
     assert all(re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*(?:\.json)?", part) for name in files for part in name.split("/"))

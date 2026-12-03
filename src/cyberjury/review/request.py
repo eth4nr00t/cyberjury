@@ -28,10 +28,23 @@ class TargetInput:
 
 
 @dataclass(frozen=True, kw_only=True)
+class SurfaceInput:
+    """Operator input of one attack surface review: the scope file and the discovery output files."""
+
+    scope: str
+    inputs: tuple[str, ...] = ()
+    kind: Literal["surface"] = "surface"
+
+    def to_dict(self) -> dict[str, object]:
+        """Return the strict surface input wire form."""
+        return {"kind": self.kind, "scope": self.scope, "inputs": list(self.inputs)}
+
+
+@dataclass(frozen=True, kw_only=True)
 class ReviewIntent:
     """Stable target intent used to correlate independent review sessions."""
 
-    target: TargetInput
+    target: TargetInput | SurfaceInput
 
     @property
     def intent_sha256(self) -> str:
@@ -110,9 +123,9 @@ class ReviewAttemptRequest:
     """One immutable review execution request."""
 
     engine_version: str
-    concurrency: ConcurrencyRecord
+    concurrency: ConcurrencyRecord | None
     fresh: bool | None
-    providers: ProviderPlanRecord
+    providers: ProviderPlanRecord | None
 
     @property
     def request_sha256(self) -> str:
@@ -122,15 +135,16 @@ class ReviewAttemptRequest:
     @property
     def judgment_configuration_sha256(self) -> str:
         """Identify policy that controls reusable repository judgment results."""
-        return canonical_sha256({"seat": self.providers.seat.to_dict(), "engine_version": self.engine_version})
+        seat = self.providers.seat.to_dict() if self.providers is not None else None
+        return canonical_sha256({"seat": seat, "engine_version": self.engine_version})
 
     def semantic_dict(self) -> dict[str, object]:
         """Return the command fields that request_sha256 covers."""
         return {
             "engine_version": self.engine_version,
-            "concurrency": self.concurrency.to_dict(),
+            "concurrency": self.concurrency.to_dict() if self.concurrency is not None else None,
             "fresh": self.fresh,
-            "providers": self.providers.to_dict(),
+            "providers": self.providers.to_dict() if self.providers is not None else None,
         }
 
     def to_dict(self) -> dict[str, object]:

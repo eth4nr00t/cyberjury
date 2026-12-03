@@ -12,18 +12,37 @@ from datetime import UTC, datetime
 RECORD_SCHEMA = "cyberjury.record/v1"
 STATUSES = ("running", "ok", "incomplete", "failed", "interrupted")
 ERROR_CODES = ("config", "input", "busy", "model", "internal")
-STAGES = ("config", "target", "session", "source", "facts", "plan", "grounding", "review", "link", "result")
+STAGES = (
+    "config",
+    "target",
+    "session",
+    "source",
+    "facts",
+    "plan",
+    "grounding",
+    "review",
+    "link",
+    "resolve",
+    "probe",
+    "detect",
+    "result",
+)
 METRICS = (
     "files",
     "bytes",
     "skipped_files",
     "limitations",
+    "assets",
+    "invalid",
+    "in_scope",
+    "requests",
     "items",
     "finished",
     "restored",
     "failed",
     "findings",
     "unlocated",
+    "exposures",
     "issues",
     "critical",
     "high",

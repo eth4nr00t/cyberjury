@@ -1,4 +1,4 @@
-"""AI-assisted security review for code diffs and repositories."""
+"""AI-assisted security review of code and the attack surface it exposes."""
 
 from importlib.metadata import PackageNotFoundError, version
 

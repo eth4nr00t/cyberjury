@@ -6,7 +6,7 @@
 [![License](https://img.shields.io/pypi/l/cyberjury)](https://github.com/eth4nr00t/cyberjury/blob/main/LICENSE)
 [![Downloads](https://static.pepy.tech/badge/cyberjury)](https://pepy.tech/projects/cyberjury)
 
-AI-assisted security review for code diffs and repositories.
+AI-assisted security review of code and the attack surface it exposes.
 
 - **Diff review** checks the changes in a Git range, with the repository as context, and anchors each finding to a changed line. It skips code outside the diff, so it cannot replace a repository review.
 - **Repository review** checks every source file in the repository and anchors each finding to the line that needs fixing.
@@ -40,6 +40,26 @@ cyberjury review repository /path/to/repo
 ```
 
 A repository review of a Git work tree, or of a directory inside one, covers the tracked files and the untracked files Git does not ignore, but not the contents of Git submodules. A plain directory is covered completely. Running a repository review again resumes open work. Use `--fresh` to start a new review session.
+
+## Surface review
+
+```bash
+cyberjury review surface scope.yaml --input subdomains.txt --input httpx.jsonl
+```
+
+A surface review checks the hosts your own discovery tools found for exposures an outside attacker could reach. It needs no model settings. Each `--input` file holds host, address, `host:port`, or URL lines, or subfinder or httpx JSON lines. The scope roots are reviewed too.
+
+```yaml
+roots: [example.com]
+cidrs: [203.0.113.0/24]
+exclude: [status.example.com]
+resolvers: [1.1.1.1, 8.8.8.8]
+probe: {enabled: true, rate_per_host: 2, max_concurrency: 4, user_agent: "cyberjury (security@example.com)"}
+```
+
+A host is in scope when it is a root or a subdomain of one and is not excluded, and an address when it lies in `cidrs`. Every DNS answer of an in-scope name must be a global address or lie in `cidrs`, or the name is refused. Names are looked up through `resolvers`, given as addresses with an optional port, or through the system resolver when there are none; set public resolvers to see the internet's answers from inside a network with its own DNS view. A name whose A or AAAA lookup gets no definitive answer is unresolved. The review sends only GET requests for `/`, `/.git/HEAD`, and `/.env` to each in-scope HTTP endpoint, connects only to the addresses it checked, and follows at most three redirects that keep the scheme, host, and port. Set `enabled: false` to classify assets without sending any request.
+
+The attempt directory holds `assets.json` with each asset's scope status, `observations.json` with each response's status, headers, title, and body hash, and `exposures.json` with each exposure, its severity, and its redacted evidence.
 
 ## Output
 

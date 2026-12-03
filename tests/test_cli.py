@@ -6,7 +6,7 @@ from cyberjury.cli import main
 from cyberjury.record import Record, RecordError
 from cyberjury.review.command import ReviewCommand
 from cyberjury.review.recorder import INTERRUPTED, TERMINATED
-from cyberjury.review.request import TargetInput
+from cyberjury.review.request import SurfaceInput, TargetInput
 from cyberjury.workspace import new_attempt_id
 
 
@@ -59,6 +59,22 @@ def test_review_arguments_become_one_review_command(monkeypatch, tmp_path):
             state_dir=None,
         ),
     ]
+
+
+def test_surface_arguments_become_one_surface_review_command(monkeypatch, tmp_path):
+    """The scope file and every repeated input resolve to absolute paths in argument order."""
+    monkeypatch.chdir(tmp_path)
+
+    [command] = _commands(monkeypatch, ["review", "surface", "scope.yaml", "--input", "b.txt", "--input", "a.txt"])
+
+    assert command == ReviewCommand(
+        target=SurfaceInput(
+            scope=str(tmp_path.resolve() / "scope.yaml"),
+            inputs=(str(tmp_path.resolve() / "b.txt"), str(tmp_path.resolve() / "a.txt")),
+        ),
+        fresh=None,
+        state_dir=None,
+    )
 
 
 def test_the_reviewed_path_defaults_to_the_current_directory(monkeypatch, tmp_path):

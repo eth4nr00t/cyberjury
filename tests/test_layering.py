@@ -10,7 +10,13 @@ _REVIEW_ROOT = _PACKAGE_ROOT / "review"
 
 _SYNTAX_ROOT = _REVIEW_ROOT / "syntax"
 
-_TARGET_MODULES = ("cyberjury.review.diff", "cyberjury.review.repository")
+_TARGETS = {
+    "diff": "cyberjury.review.diff",
+    "repository": "cyberjury.review.repository",
+    "surface": "cyberjury.review.surface",
+}
+
+_TARGET_MODULES = tuple(_TARGETS.values())
 
 _REVIEW_CALLERS = {"cli.py"}
 
@@ -83,7 +89,7 @@ def test_shared_review_modules_do_not_depend_on_target_implementations():
             module for module in _imports(path) if module.startswith(_TARGET_MODULES)
         )
         for path in _REVIEW_ROOT.rglob("*.py")
-        if path.relative_to(_REVIEW_ROOT).parts[0] not in {"diff", "repository", _REVIEW_COMPOSITION_ROOT}
+        if path.relative_to(_REVIEW_ROOT).parts[0] not in {*_TARGETS, _REVIEW_COMPOSITION_ROOT}
     }
 
     assert not {path: modules for path, modules in violations.items() if modules}
@@ -92,7 +98,8 @@ def test_shared_review_modules_do_not_depend_on_target_implementations():
 def test_review_targets_do_not_depend_on_each_other():
     """Target adapters meet only through modules owned by the shared review layer."""
     violations: dict[str, list[str]] = {}
-    for target, forbidden in (("diff", _TARGET_MODULES[1]), ("repository", _TARGET_MODULES[0])):
+    for target in _TARGETS:
+        forbidden = tuple(module for name, module in _TARGETS.items() if name != target)
         for path in (_REVIEW_ROOT / target).rglob("*.py"):
             imports = sorted(module for module in _imports(path) if module.startswith(forbidden))
             if imports:

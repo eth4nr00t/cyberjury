@@ -10,7 +10,7 @@ import cyberjury
 from cyberjury.record import Record
 from cyberjury.review.command import ReviewCommand, run_review_command
 from cyberjury.review.recorder import TERMINATED
-from cyberjury.review.request import TargetInput
+from cyberjury.review.request import SurfaceInput, TargetInput
 
 UNFINISHED_EXIT = 1
 USAGE_EXIT = 2
@@ -27,8 +27,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="cyberjury", description=cyberjury.__doc__, allow_abbrev=False)
     parser.add_argument("--version", action="version", version=f"cyberjury {cyberjury.__version__}")
     sub = parser.add_subparsers(dest="command")
-    review = _command(sub, "review", "review code for security findings")
-    review_subcommands = review.add_subparsers(dest="scope", metavar="{diff,repository}", required=True)
+    review = _command(sub, "review", "review code or an attack surface for security findings")
+    review_subcommands = review.add_subparsers(dest="scope", metavar="{diff,repository,surface}", required=True)
     diff = _command(review_subcommands, "diff", "review the changes in a Git range, with its repository as context")
     diff.add_argument("range", help="range to review, A..B or A...B, e.g. origin/main...HEAD")
     diff.add_argument(
@@ -38,6 +38,17 @@ def _build_parser() -> argparse.ArgumentParser:
     repository.add_argument("path", nargs="?", default=".", help="directory to review, default the current directory")
     repository.add_argument(
         "--fresh", action="store_true", help="start a new review session instead of resuming the active one"
+    )
+    surface = _command(review_subcommands, "surface", "review the attack surface a scope file bounds")
+    surface.add_argument(
+        "scope_file", metavar="scope", help="YAML scope file of the root names, networks, and probe policy"
+    )
+    surface.add_argument(
+        "--input",
+        action="append",
+        default=[],
+        metavar="FILE",
+        help="discovery output to review: host or URL lines, or subfinder or httpx JSON lines; repeatable",
     )
     return parser
 
@@ -53,7 +64,10 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _review_command(args: argparse.Namespace) -> ReviewCommand:
-    path = str(Path(args.path).expanduser().resolve())
+    if args.scope == "surface":
+        surface = SurfaceInput(scope=_absolute(args.scope_file), inputs=tuple(_absolute(path) for path in args.input))
+        return ReviewCommand(target=surface, fresh=None, state_dir=None)
+    path = _absolute(args.path)
     target = (
         TargetInput(kind="diff", repository=path, git_range=args.range)
         if args.scope == "diff"
@@ -64,6 +78,10 @@ def _review_command(args: argparse.Namespace) -> ReviewCommand:
         fresh=args.fresh if args.scope == "repository" else None,
         state_dir=None,
     )
+
+
+def _absolute(path: str) -> str:
+    return str(Path(path).expanduser().resolve())
 
 
 def _exit_code(record: Record) -> int:

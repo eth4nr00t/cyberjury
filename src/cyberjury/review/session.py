@@ -36,6 +36,15 @@ _SESSION_ARTIFACTS: dict[type, str] = {
 
 
 @dataclass(frozen=True, kw_only=True)
+class TargetDocument:
+    """A JSON document a review target writes under its name, in the review session or in the attempt."""
+
+    name: str
+    value: dict[str, object]
+    per_attempt: bool
+
+
+@dataclass(frozen=True, kw_only=True)
 class ReviewSession:
     """One logical target review shared by multiple command attempts."""
 
@@ -121,6 +130,11 @@ class ReviewAttempt:
         """Write one stage artifact under the review or this attempt and return its artifact path."""
         if isinstance(value, FindingsArtifact):
             return self._write_own("findings.json", value.to_dict())
+        if isinstance(value, TargetDocument):
+            if value.per_attempt:
+                return self._write_own(value.name, value.value)
+            self.session_workspace.write_json_once(value.name, value.value)
+            return value.name
         name = _SESSION_ARTIFACTS.get(type(value))
         if name is None:
             raise TypeError(f"no artifact path for {type(value).__name__}")
