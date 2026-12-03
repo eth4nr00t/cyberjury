@@ -2,6 +2,10 @@ exposures:
   - {kind: git_repository, host: git.lab.test}
   - {kind: environment_file, host: env.lab.test}
   - {kind: directory_listing, host: files.lab.test}
+  - {kind: directory_listing, host: portal.lab.test}
+  - {kind: api_document, host: portal.lab.test}
+  - {kind: spring_actuator, host: portal.lab.test}
+  - {kind: api_document, host: legacy.lab.test}
   - {kind: debug_page, host: debug.lab.test}
   - {kind: admin_panel, host: jenkins.lab.test}
   - {kind: admin_panel, host: grafana.lab.test}
@@ -18,6 +22,8 @@ assets:
   spa.lab.test: in_scope
   waf.lab.test: in_scope
   redirect.lab.test: in_scope
+  portal.lab.test: in_scope
+  legacy.lab.test: in_scope
   default.lab.test: in_scope
   excluded.lab.test: excluded
   internal.lab.test: refused

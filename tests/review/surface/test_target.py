@@ -72,6 +72,19 @@ def test_a_json_line_without_a_valid_url_or_host_is_counted_as_invalid(tmp_path,
     assert target.invalid == 1
 
 
+def test_a_url_keeps_its_page_path_for_the_probe(tmp_path):
+    """A URL path is kept per endpoint without its query, while the root and static files add no path."""
+    target, _ = _target(
+        tmp_path,
+        "https://api.example.com/v2/swagger.json?x=1\nhttp://api.example.com:8080/admin/\n"
+        "https://api.example.com/\nhttps://api.example.com/logo.png\n",
+    )
+
+    [asset] = [item for item in target.assets if item.host == "api.example.com"]
+    assert asset.paths == (("http", 8080, "/admin/"), ("https", 443, "/v2/swagger.json"))
+    assert asset.endpoints == (("http", 8080), ("https", 443))
+
+
 def test_assets_merge_their_endpoints_and_sources_across_inputs_and_scope_roots(tmp_path):
     """A root is an asset from the scope, and a host named by several inputs keeps every endpoint and source."""
     target, paths = _target(tmp_path, "example.com\n", "https://example.com:8443\n")

@@ -11,11 +11,13 @@ from urllib.parse import urlsplit
 from cyberjury.canonical import canonical_sha256
 from cyberjury.review.request import SurfaceInput
 from cyberjury.review.session import TargetDocument
+from cyberjury.review.surface.discover import DEFAULT_PORTS, is_page_path, request_path
 from cyberjury.review.surface.scope import Scope, canonical_host, load_scope, parse_address
 
 TARGET_SCHEMA = "cyberjury.target/v1"
 DEFAULT_ENDPOINTS = (("http", 80), ("https", 443))
-_DEFAULT_PORTS = {"http": 80, "https": 443}
+type Endpoint = tuple[str, int]
+type Entry = tuple[str, tuple[Endpoint, ...], tuple[tuple[str, int, str], ...]]
 
 
 class SurfaceInputError(ValueError):
@@ -24,11 +26,12 @@ class SurfaceInputError(ValueError):
 
 @dataclass(frozen=True, kw_only=True)
 class Asset:
-    """One host to review, the HTTP endpoints to probe on it, and where it came from."""
+    """One host to review, the HTTP endpoints to probe on it, the URL paths its inputs name, and where it came from."""
 
     host: str
-    endpoints: tuple[tuple[str, int], ...]
+    endpoints: tuple[Endpoint, ...]
     sources: tuple[str, ...]
+    paths: tuple[tuple[str, int, str], ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -83,29 +86,37 @@ class SurfaceTarget:
 def resolve_surface_target(surface: SurfaceInput) -> SurfaceTarget:
     """Read the scope file and every input file into the assets a surface review covers."""
     scope = load_scope(surface.scope)
-    endpoints: dict[str, set[tuple[str, int]]] = {}
+    endpoints: dict[str, set[Endpoint]] = {}
+    paths: dict[str, set[tuple[str, int, str]]] = {}
     sources: dict[str, set[str]] = {}
 
-    def add(host: str, found: tuple[tuple[str, int], ...], source: str) -> None:
+    def add(entry: Entry, source: str) -> None:
+        host, found, named = entry
         endpoints.setdefault(host, set()).update(found)
+        paths.setdefault(host, set()).update(named)
         sources.setdefault(host, set()).add(source)
 
     for root in scope.roots:
-        add(root, DEFAULT_ENDPOINTS, "scope")
+        add((root, DEFAULT_ENDPOINTS, ()), "scope")
     inputs = []
     for path in surface.inputs:
         item, entries = _read_input(path)
         inputs.append(item)
-        for host, found in entries:
-            add(host, found, path)
+        for entry in entries:
+            add(entry, path)
     assets = tuple(
-        Asset(host=host, endpoints=tuple(sorted(endpoints[host])), sources=tuple(sorted(sources[host])))
+        Asset(
+            host=host,
+            endpoints=tuple(sorted(endpoints[host])),
+            sources=tuple(sorted(sources[host])),
+            paths=tuple(sorted(paths[host])),
+        )
         for host in sorted(endpoints)
     )
     return SurfaceTarget(scope_path=surface.scope, scope=scope, inputs=tuple(inputs), assets=assets)
 
 
-def _read_input(path: str) -> tuple[InputFile, list[tuple[str, tuple[tuple[str, int], ...]]]]:
+def _read_input(path: str) -> tuple[InputFile, list[Entry]]:
     try:
         data = Path(path).read_bytes()
         text = data.decode("utf-8")
@@ -127,7 +138,7 @@ def _read_input(path: str) -> tuple[InputFile, list[tuple[str, tuple[tuple[str, 
     return item, entries
 
 
-def _json_entry(line: str) -> tuple[str, tuple[tuple[str, int], ...]] | None:
+def _json_entry(line: str) -> Entry | None:
     try:
         value = json.loads(line)
     except ValueError:
@@ -141,12 +152,12 @@ def _json_entry(line: str) -> tuple[str, tuple[tuple[str, int], ...]] | None:
     return _text_entry(host) if isinstance(host, str) else None
 
 
-def _text_entry(text: str) -> tuple[str, tuple[tuple[str, int], ...]] | None:
+def _text_entry(text: str) -> Entry | None:
     if "://" in text:
         return _url_entry(text)
     if parse_address(text) is not None:
         host = canonical_host(text)
-        return (host, DEFAULT_ENDPOINTS) if host is not None else None
+        return (host, DEFAULT_ENDPOINTS, ()) if host is not None else None
     try:
         parts = urlsplit(f"//{text}")
         port = parts.port
@@ -156,20 +167,24 @@ def _text_entry(text: str) -> tuple[str, tuple[tuple[str, int], ...]] | None:
     if host is None or port == 0 or parts.username is not None or parts.path or parts.query or parts.fragment:
         return None
     if port is None:
-        return host, DEFAULT_ENDPOINTS
-    return host, (("http", port), ("https", port))
+        return host, DEFAULT_ENDPOINTS, ()
+    return host, (("http", port), ("https", port)), ()
 
 
-def _url_entry(text: str) -> tuple[str, tuple[tuple[str, int], ...]] | None:
+def _url_entry(text: str) -> Entry | None:
     try:
         parts = urlsplit(text.strip())
         port = parts.port
     except ValueError:
         return None
     scheme = parts.scheme.lower()
-    if scheme not in _DEFAULT_PORTS:
+    if scheme not in DEFAULT_PORTS:
         return None
     host = canonical_host(parts.hostname or "")
     if host is None or port == 0:
         return None
-    return host, ((scheme, port or _DEFAULT_PORTS[scheme]),)
+    endpoint = (scheme, port or DEFAULT_PORTS[scheme])
+    path = request_path(parts.path)
+    if path is not None and path != "/" and is_page_path(path):
+        return host, (endpoint,), ((*endpoint, path),)
+    return host, (endpoint,), ()

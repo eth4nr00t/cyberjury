@@ -8,17 +8,20 @@ import http.client
 import re
 import ssl
 import time
+from collections import Counter, deque
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, replace
-from urllib.parse import urljoin, urlsplit
 
 from cyberjury.record import error_message
+from cyberjury.review.surface.discover import DEFAULT_PORTS, discovered_paths, same_origin_path
 from cyberjury.review.surface.resolve import ResolvedAsset
-from cyberjury.review.surface.scope import ProbePolicy, canonical_host, parse_address
+from cyberjury.review.surface.scope import ProbePolicy, parse_address
 
 OBSERVATIONS_SCHEMA = "cyberjury.observations/v1"
-PROBE_PATHS = ("/", "/.git/HEAD", "/.env")
+PROBE_PATHS = ("/", "/.git/HEAD", "/.env", "/robots.txt", "/sitemap.xml")
+MAX_DEPTH = 2
+MAX_DISCOVERED = 50
 BODY_LIMIT = 65_536
 TIMEOUT_SECONDS = 10.0
 MAX_REDIRECTS = 3
@@ -26,25 +29,26 @@ _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 _KEPT_HEADERS = ("server", "content-type", "location", "x-powered-by")
 _TITLE = re.compile(rb"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
 _TITLE_CHARS = 200
-_DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
 @dataclass(frozen=True, kw_only=True)
 class Request:
-    """One GET a probe sends: the endpoint, the address it connects to, and the path."""
+    """One GET a probe sends: the endpoint, the address it connects to, the path, and what named the path."""
 
     scheme: str
     host: str
     port: int
     address: str
     path: str
+    source: str = "probe"
+    depth: int = 0
 
     @property
     def authority(self) -> str:
         """Return the Host header value: the host, bracketed when it is IPv6, with a nondefault port."""
         address = parse_address(self.host)
         host = f"[{self.host}]" if address is not None and address.version == 6 else self.host
-        return host if self.port == _DEFAULT_PORTS[self.scheme] else f"{host}:{self.port}"
+        return host if self.port == DEFAULT_PORTS[self.scheme] else f"{host}:{self.port}"
 
     @property
     def url(self) -> str:
@@ -76,6 +80,7 @@ class Response:
         """Return the observation wire form, which holds no body."""
         return {
             "url": self.request.url,
+            "source": self.request.source,
             "address": self.request.address,
             "redirects": list(self.redirects),
             "status": self.status,
@@ -136,15 +141,43 @@ def http_fetch(request: Request, user_agent: str) -> Response:
 
 
 def probe_requests(asset: ResolvedAsset) -> list[Request]:
-    """Return the GETs a probe sends to one in-scope asset, all to its first allowed address."""
+    """Return the first GETs to one in-scope asset, fixed then input paths, all to its first allowed address."""
     if asset.status != "in_scope" or not asset.addresses:
         return []
-    address = asset.addresses[0]
-    return [
-        Request(scheme=scheme, host=asset.asset.host, port=port, address=address, path=path)
+    host, address = asset.asset.host, asset.addresses[0]
+    fixed = [
+        Request(scheme=scheme, host=host, port=port, address=address, path=path)
         for scheme, port in asset.asset.endpoints
         for path in PROBE_PATHS
     ]
+    given = [
+        Request(scheme=scheme, host=host, port=port, address=address, path=path, source="input")
+        for scheme, port, path in asset.asset.paths
+        if path not in PROBE_PATHS
+    ]
+    return fixed + given
+
+
+def _crawl(requests: list[Request], send: Callable[[Request], Response]) -> list[Response]:
+    queue = deque(requests)
+    seen = {(item.scheme, item.port, item.path) for item in requests}
+    discovered: Counter[tuple[str, int]] = Counter()
+    responses = []
+    while queue:
+        request = queue.popleft()
+        response = _follow(request, send)
+        responses.append(response)
+        if request.depth >= MAX_DEPTH:
+            continue
+        endpoint = (request.scheme, request.port)
+        for path, kind in discovered_paths(response):
+            if (*endpoint, path) in seen or discovered[endpoint] >= MAX_DISCOVERED:
+                continue
+            seen.add((*endpoint, path))
+            discovered[endpoint] += 1
+            source = f"{kind} {request.url}"
+            queue.append(replace(request, path=path, source=source, depth=request.depth + 1))
+    return responses
 
 
 def probe_assets(
@@ -169,7 +202,7 @@ def probe_assets(
             sent += 1
             return fetch(request, policy.user_agent)
 
-        return [_follow(request, send) for request in requests]
+        return _crawl(requests, send)
 
     with ThreadPoolExecutor(max_workers=policy.max_concurrency) as pool:
         futures = [pool.submit(run, requests) for requests in batches]
@@ -204,20 +237,7 @@ def same_origin_redirect(response: Response) -> str | None:
     location = response.headers.get("location")
     if response.status not in _REDIRECT_STATUSES or location is None:
         return None
-    request = response.request
-    try:
-        target = urlsplit(urljoin(request.url, location.strip()))
-        port = target.port or _DEFAULT_PORTS.get(target.scheme)
-    except ValueError:
-        return None
-    if target.scheme != request.scheme or port != request.port or target.username is not None:
-        return None
-    if target.hostname is None or canonical_host(target.hostname) != request.host:
-        return None
-    path = (target.path or "/") + (f"?{target.query}" if target.query else "")
-    if not path.startswith("/") or not path.isprintable() or any(character.isspace() for character in path):
-        return None
-    return path
+    return same_origin_path(response.request, location, query=True)
 
 
 def observations_document(responses: Sequence[Response]) -> dict[str, object]:

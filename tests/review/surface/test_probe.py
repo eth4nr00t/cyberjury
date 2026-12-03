@@ -6,6 +6,8 @@ import pytest
 
 from cyberjury.review.surface.probe import (
     BODY_LIMIT,
+    MAX_DEPTH,
+    MAX_DISCOVERED,
     MAX_REDIRECTS,
     PROBE_PATHS,
     Request,
@@ -20,9 +22,11 @@ from cyberjury.review.surface.target import Asset
 from tests.review.surface.support import serve
 
 
-def _resolved(host: str, status: str, *addresses: str, endpoints=(("http", 80),)) -> ResolvedAsset:
+def _resolved(host: str, status: str, *addresses: str, endpoints=(("http", 80),), paths=()) -> ResolvedAsset:
     return ResolvedAsset(
-        asset=Asset(host=host, endpoints=endpoints, sources=("scope",)), status=status, addresses=addresses
+        asset=Asset(host=host, endpoints=endpoints, sources=("scope",), paths=paths),
+        status=status,
+        addresses=addresses,
     )
 
 
@@ -202,3 +206,54 @@ def test_an_observation_keeps_the_body_hash_but_not_the_body():
     assert observation["title"] == "A & B"
     assert observation["body_bytes"] == len(response.body)
     assert "SECRET" not in str(observation)
+
+
+def _crawl(pages: dict[str, bytes]) -> dict[str, str]:
+    def fetch(request: Request, _user_agent: str) -> Response:
+        if request.path not in pages:
+            return Response(request=request, status=404)
+        headers = {"content-type": "text/plain" if request.path == "/robots.txt" else "text/html"}
+        return Response(request=request, status=200, body=pages[request.path], headers=headers)
+
+    asset = _resolved("a.example.com", "in_scope", "93.184.215.14", paths=(("http", 80, "/given"),))
+    responses = probe_assets([asset], ProbePolicy(rate_per_host=1000.0), fetch=fetch)
+    return {item.request.path: item.request.source for item in responses}
+
+
+def test_a_probe_requests_input_paths_and_the_paths_its_responses_name():
+    """Input paths are probed, and robots rules and page links are followed with the URL that named them."""
+    sources = _crawl(
+        {
+            "/": b'<a href="/docs/">Docs</a><a href="http://b.example.com/">B</a>',
+            "/robots.txt": b"Disallow: /backup/\n",
+            "/docs/": b'<a href="/docs/openapi.json">Spec</a>',
+            "/given": b'<a href="/from-input">x</a>',
+        }
+    )
+
+    assert sources == {
+        **dict.fromkeys(PROBE_PATHS, "probe"),
+        "/given": "input",
+        "/docs/": "link http://a.example.com/",
+        "/backup/": "robots http://a.example.com/robots.txt",
+        "/docs/openapi.json": "link http://a.example.com/docs/",
+        "/from-input": "link http://a.example.com/given",
+    }
+
+
+def test_discovery_stops_at_the_depth_limit():
+    """A chain of links is followed MAX_DEPTH steps from a fixed path and no further."""
+    pages = {"/": b'<a href="/1">1</a>'} | {f"/{index}": f'<a href="/{index + 1}">n</a>'.encode() for index in range(9)}
+
+    paths = set(_crawl(pages)) - set(PROBE_PATHS) - {"/given"}
+
+    assert paths == {f"/{index}" for index in range(1, MAX_DEPTH + 1)}
+
+
+def test_discovery_requests_at_most_the_path_limit_per_endpoint():
+    """A page with many links adds at most MAX_DISCOVERED requests to its endpoint."""
+    links = "".join(f'<a href="/p{index}">p</a>' for index in range(MAX_DISCOVERED + 20))
+
+    paths = set(_crawl({"/": links.encode()})) - set(PROBE_PATHS) - {"/given"}
+
+    assert len(paths) == MAX_DISCOVERED

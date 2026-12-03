@@ -1,0 +1,1 @@
+{"_links": {"self": {"href": "http://portal.lab.test/manage/actuator"}, "health": {"href": "http://portal.lab.test/manage/actuator/health"}, "env": {"href": "http://portal.lab.test/manage/actuator/env"}}}

@@ -48,6 +48,7 @@ def _asset(status: str, addresses: tuple[str, ...] = (), **names) -> ResolvedAss
         ("/", b"<title>Dashboard [Jenkins]</title>", [("admin_panel", "HIGH")]),
         ("/", b"<title>Grafana</title>", [("admin_panel", "MEDIUM")]),
         ("/", b"<title>Index of /backup</title>", [("directory_listing", "LOW")]),
+        ("/backup/", b"<title>Index of /backup/</title>", [("directory_listing", "LOW")]),
         ("/", b"<title>Welcome</title>", []),
     ],
 )

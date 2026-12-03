@@ -226,7 +226,7 @@ def _admin_panel(response: Response) -> Exposure | None:
 
 def _directory_listing(response: Response) -> Exposure | None:
     title = response.title
-    if not _ok(response, "/") or title is None or not title.startswith("Index of /"):
+    if response.status != 200 or title is None or not title.startswith("Index of /"):
         return None
     return Exposure(
         kind="directory_listing",

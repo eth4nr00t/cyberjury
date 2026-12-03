@@ -4,6 +4,8 @@ http://files.lab.test/
 http://spa.lab.test/
 http://waf.lab.test/
 http://redirect.lab.test/
+http://portal.lab.test/
+http://legacy.lab.test/v2/swagger.json
 http://default.lab.test/
 http://debug.lab.test:5000/
 http://jenkins.lab.test:8080/

@@ -32,6 +32,8 @@ services:
       - ./sites/env-file:/srv/env/.env:ro
       - ./sites/files:/srv/files:ro
       - ./sites/spa:/srv/spa:ro
+      - ./sites/portal:/srv/portal:ro
+      - ./sites/legacy:/srv/legacy:ro
     networks:
       lab: {ipv4_address: 172.30.99.10}
 

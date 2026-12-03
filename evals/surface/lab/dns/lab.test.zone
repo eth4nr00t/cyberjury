@@ -8,6 +8,8 @@ files       60 IN A     172.30.99.10
 spa         60 IN A     172.30.99.10
 waf         60 IN A     172.30.99.10
 redirect    60 IN A     172.30.99.10
+portal      60 IN A     172.30.99.10
+legacy      60 IN A     172.30.99.10
 default     60 IN A     172.30.99.10
 debug       60 IN A     172.30.99.11
 jenkins     60 IN A     172.30.99.12
